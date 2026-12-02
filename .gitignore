@@ -1,0 +1,12 @@
+.toolchain/
+.certs/
+.agy-home/
+.worker-home/
+.agents/
+.local-endpoints.json
+build/
+dist/
+backend/data/
+__pycache__/
+*.pyc
+.DS_Store

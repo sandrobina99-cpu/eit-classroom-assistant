@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>信息论课堂智库 · EIT Ch.1/2/3/5</title>
+  <link rel="stylesheet" href="vendor/katex.min.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Compact Top Status & Dual-VPN Header (< 10% viewport height) -->
+  <header class="top-bar">
+    <div class="brand-group">
+      <button id="btnThreads" class="icon-btn" aria-label="历史问题列表" title="历史课堂报告">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M4 6h16M4 12h16M4 18h10"/>
+        </svg>
+      </button>
+      <div class="brand-titles">
+        <span class="app-title">EIT 课堂智库</span>
+        <span class="app-sub">Ch. 1 · 2 · 3 · 5 原书精讲</span>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <button id="btnNetStatus" class="net-pill net-connecting" type="button">
+        <span class="net-dot"></span>
+        <span id="netLabel">测速连接中…</span>
+      </button>
+      <button id="btnNewThread" class="icon-btn" aria-label="新建课堂问题" title="新建课堂问题">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 5v14M5 12h14"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Browser-only 1-click APK Download Banner (hidden automatically inside native Android APK) -->
+  <div id="apkBanner" class="apk-banner" hidden>
+    <div class="apk-banner-info">
+      <strong>📲 安卓原生客户端 APK 已就绪</strong>
+      <span>支持离线公式渲染、屏幕常亮、拍板书提问与 Tailscale/ZeroTier 自动秒切</span>
+    </div>
+    <a id="apkDownloadLink" href="/download/apk" class="btn-apk-dl">下载安装 APK</a>
+  </div>
+
+  <!-- Compact View Switcher Tabs -->
+  <nav class="mode-tabs" aria-label="功能视图切换">
+    <button class="tab-btn active" data-tab="qa" type="button">💬 课堂实时问答报告</button>
+    <button class="tab-btn" data-tab="notes" type="button">📚 1/2/3/5 章原书速查</button>
+  </nav>
+
+  <!-- TAB 1: Live Classroom Q&A & Condensed Reports -->
+  <main id="viewQa" class="main-view">
+    <!-- Chapter & Report Style Filter Bar -->
+    <section class="control-strip" aria-label="章节与报告密度筛选">
+      <div class="chip-scroll" id="chapterChips">
+        <button class="chip active" data-ch="all" type="button">全部 1/2/3/5</button>
+        <button class="chip" data-ch="1" type="button">Ch.1 双极限</button>
+        <button class="chip" data-ch="2" type="button">Ch.2 熵/KL/Fano</button>
+        <button class="chip" data-ch="3" type="button">Ch.3 AEP/典型集</button>
+        <button class="chip" data-ch="5" type="button">Ch.5 压缩/Huffman</button>
+      </div>
+    </section>
+
+    <!-- Conversation / Report Stream -->
+    <div id="reportStream" class="report-stream">
+      <!-- Empty Welcome State with High-Frequency Classroom Presets -->
+      <section id="welcomePanel" class="welcome-panel">
+        <div class="bridge-card">
+          <div class="bridge-header">
+            <span class="badge-live">已桥接主对话 9f6a120f</span>
+            <span class="badge-book">Cover &amp; Thomas 2nd Ed.</span>
+          </div>
+          <p class="bridge-desc">
+            输入课堂老师提问、定理疑惑或拍下课件/板书，系统将自动检索<strong>原书精确页码（印刷 p.X / PDF p.Y）</strong>与技能笔记，生成<strong>【速答结论 → 原书依据 → 透彻推导 → 等号与追问预警】</strong>四段式精简报告。
+          </p>
+        </div>
+
+        <h2 class="section-heading">🔥 今晚 1 / 2 / 3 / 5 章高频总结考点一键精讲</h2>
+        <div id="presetGrid" class="preset-grid"></div>
+      </section>
+
+      <div id="messagesList" class="messages-list"></div>
+    </div>
+
+    <!-- Bottom Input Composer -->
+    <footer class="composer">
+      <div id="imagePreviewBar" class="image-preview-bar" hidden>
+        <img id="imagePreviewThumb" alt="已选课件图片" width="44" height="44" />
+        <span class="image-preview-text">已附课堂实拍图（将自动识别公式与题干）</span>
+        <button id="btnClearImage" type="button" class="btn-text-danger">移除</button>
+      </div>
+
+      <div class="composer-options">
+        <select id="selectStyle" aria-label="报告篇幅">
+          <option value="standard" selected>📋 缩减精讲报告（推荐）</option>
+          <option value="ultra_brief">⚡ 15秒课堂速答卡</option>
+          <option value="deep">🔬 完整逐步推导</option>
+        </select>
+        <select id="selectModel" aria-label="推理模型">
+          <option value="Gemini 4 Hydrogen (Low)" selected>⚡ 极速课堂 (Hydrogen Low)</option>
+          <option value="Gemini 4 Hydrogen (Medium)">🎯 均衡精讲 (Hydrogen Med)</option>
+          <option value="Gemini 4 Hydrogen (High)">🧠 深度推导 (Hydrogen High)</option>
+          <option value="Claude Sonnet 5.5 (Medium)">📐 严谨证明 (Sonnet 5.5)</option>
+        </select>
+      </div>
+
+      <div class="composer-row">
+        <label class="camera-btn" title="拍摄或上传课件/板书">
+          <input id="fileInput" type="file" accept="image/*" hidden />
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+            <circle cx="12" cy="13" r="4"/>
+          </svg>
+        </label>
+        <textarea
+          id="questionInput"
+          rows="1"
+          placeholder="输入课堂问题（如：Fano不等式等号条件？D叉Huffman为何补零？）"
+        ></textarea>
+        <button id="btnSend" class="send-btn" type="button" aria-label="发送提问">
+          发送
+        </button>
+      </div>
+    </footer>
+  </main>
+
+  <!-- TAB 2: Chapter 1/2/3/5 Skill Notes & Quick Textbook Lookup -->
+  <main id="viewNotes" class="main-view notes-view" hidden>
+    <div class="notes-search-bar">
+      <input id="kbSearchInput" type="search" placeholder="检索原书页码或定理关键词（如 Kraft, AEP, 2.10, p.37）…" />
+      <button id="btnKbSearch" class="btn-secondary" type="button">查原书</button>
+    </div>
+    <div id="kbSearchResults" class="kb-results"></div>
+    <div id="cheatsheetContainer" class="cheatsheet-container"></div>
+  </main>
+
+  <!-- DIALOG 1: Network Connection & Dual-VPN Switcher (Tailscale / ZeroTier / LAN) -->
+  <dialog id="netDialog" closedby="any" aria-labelledby="netDialogTitle">
+    <div class="dialog-box">
+      <div class="dialog-header">
+        <h2 id="netDialogTitle">🌐 远程网关连接设置 (Tailscale / ZeroTier)</h2>
+        <button class="dialog-close" data-close="netDialog" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div class="dialog-body">
+        <p class="dialog-hint">
+          应用启动时自动并发探测你的 Tailscale 与 ZeroTier 节点并优选最低延迟线路，也可手动一键切换：
+        </p>
+        <div id="endpointList" class="endpoint-list"></div>
+
+        <label class="field-label" for="customUrlInput">自定义网关地址（含端口）</label>
+        <div class="custom-url-row">
+          <input id="customUrlInput" type="url" placeholder="http://100.85.48.79:8765" />
+          <button id="btnSaveCustomUrl" class="btn-secondary" type="button">连接测试</button>
+        </div>
+
+        <div class="settings-toggle-row">
+          <label class="switch-row">
+            <input id="chkKeepAwake" type="checkbox" checked />
+            <span>课堂屏幕常亮（防止被提问时息屏锁屏）</span>
+          </label>
+        </div>
+
+        <div id="bridgeStatusBox" class="bridge-status-box"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- DIALOG 2: Question History Drawer Dialog -->
+  <dialog id="threadsDialog" closedby="any" aria-labelledby="threadsDialogTitle">
+    <div class="dialog-box">
+      <div class="dialog-header">
+        <h2 id="threadsDialogTitle">🗂️ 课堂问题与报告记录</h2>
+        <button class="dialog-close" data-close="threadsDialog" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div class="dialog-body">
+        <div id="threadsList" class="threads-list"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- DIALOG 3: Original Textbook / Slide Scanned Page Viewer -->
+  <dialog id="pageDialog" closedby="any" aria-labelledby="pageDialogTitle">
+    <div class="dialog-box dialog-page-viewer">
+      <div class="dialog-header">
+        <h2 id="pageDialogTitle">📄 原教材书页核对</h2>
+        <div class="page-nav-btns">
+          <button id="btnPrevPage" class="btn-mini" type="button">◀ 上一页</button>
+          <button id="btnNextPage" class="btn-mini" type="button">下一页 ▶</button>
+          <button class="dialog-close" data-close="pageDialog" type="button" aria-label="关闭">✕</button>
+        </div>
+      </div>
+      <div class="dialog-body page-img-wrap">
+        <img id="pageViewerImg" alt="教材原页扫描图" />
+      </div>
+    </div>
+  </dialog>
+
+  <script src="vendor/marked.min.js"></script>
+  <script src="vendor/katex.min.js"></script>
+  <script src="vendor/auto-render.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
