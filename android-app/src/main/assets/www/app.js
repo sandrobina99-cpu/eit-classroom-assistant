@@ -236,15 +236,14 @@
     }
   }
 
-  // Tailscale-First Smart Connection Strategy:
-  // 1. Probes Tailscale (12s DERP wakeup tolerance) AND backup VPS/ZeroTier simultaneously.
-  // 2. Gives Tailscale a head-start preference; if backup connects first while Tailscale is still waking DERP,
-  //    connects immediately via backup AND seamlessly promotes to Tailscale as soon as Tailscale responds!
+  // VPS-Relay-First Smart Connection Strategy:
+  // 1. Prioritizes my-vps relay (works seamlessly with phone ladder ON or OFF!)
+  // 2. Simultaneously probes Tailscale / ZeroTier / LAN as instant backups.
   async function autoConnectBestEndpoint(preferCurrent = false) {
     const netBtn = document.getElementById("btnNetStatus");
     const netLabel = document.getElementById("netLabel");
     netBtn.className = "net-pill net-connecting";
-    netLabel.textContent = "连接 Tailscale…";
+    netLabel.textContent = "连接 VPS 中继…";
 
     if (preferCurrent) {
       const curEp = state.endpoints.find((e) => e.url === state.activeBaseUrl) || {
@@ -252,27 +251,26 @@
         url: state.activeBaseUrl,
       };
       try {
-        const win = await probeEndpoint(curEp, 12000);
+        const win = await probeEndpoint(curEp, 10000);
         applyConnectedState(win.ep, win.ms, win.data, true);
         probeAllInBackground();
         return;
       } catch (_) {}
     }
 
-    const tsEp = state.endpoints.find((e) => e.id === "tailscale");
-    const tsPromise = tsEp
-      ? probeEndpoint(tsEp, 12000).then((win) => {
-          // Always promote to Tailscale when it wakes up (unless user manually locked another node)
+    const vpsEp = state.endpoints.find((e) => e.id === "vps");
+    const vpsPromise = vpsEp
+      ? probeEndpoint(vpsEp, 10000).then((win) => {
           if (!state.userLockedEndpoint) {
             applyConnectedState(win.ep, win.ms, win.data, !state.connected);
           }
           return win;
         })
-      : Promise.reject(new Error("no tailscale"));
+      : Promise.reject(new Error("no vps"));
 
     try {
       const firstWinner = await Promise.any(
-        state.endpoints.map((ep) => (ep.id === "tailscale" ? tsPromise : probeEndpoint(ep, 8000)))
+        state.endpoints.map((ep) => (ep.id === "vps" ? vpsPromise : probeEndpoint(ep, 10000)))
       );
       if (!state.connected) {
         applyConnectedState(firstWinner.ep, firstWinner.ms, firstWinner.data, true);
@@ -291,18 +289,17 @@
     renderEndpointModal();
   }
 
-  // Keep Tailscale WireGuard/DERP warm every 20s while app is open in class
   function startKeepAliveLoop() {
     setInterval(async () => {
       if (state.streaming) return;
-      const tsEp = state.endpoints.find((e) => e.id === "tailscale");
+      const vpsEp = state.endpoints.find((e) => e.id === "vps");
       const targetEp =
-        (!state.userLockedEndpoint && tsEp) ||
+        (!state.userLockedEndpoint && vpsEp) ||
         state.endpoints.find((e) => e.url === state.activeBaseUrl) ||
         state.endpoints[0];
       try {
         const win = await probeEndpoint(targetEp, 10000);
-        if (!state.connected || (!state.userLockedEndpoint && targetEp.id === "tailscale")) {
+        if (!state.connected) {
           applyConnectedState(win.ep, win.ms, win.data, false);
         }
       } catch (_) {
@@ -369,9 +366,9 @@
         </div>
         ${statusHtml}
       `;
-      row.addEventListener("click", async () => {
+        row.addEventListener("click", async () => {
         state.activeBaseUrl = ep.url;
-        state.userLockedEndpoint = ep.id !== "tailscale";
+        state.userLockedEndpoint = ep.id !== "vps";
         saveConfig();
         await autoConnectBestEndpoint(true);
       });
@@ -694,12 +691,43 @@
         }
       }
     } catch (err) {
+      // If mobile SSE stream blipped while Mac is still pushing the reply to VPS, poll VPS to pull down finished report!
+      if (state.currentThreadId) {
+        card.statusLeft.textContent = "🔄 正在从 VPS 中继拉取已完成回复…";
+        const recovered = await pollVpsForCompletedReply(state.currentThreadId, card);
+        if (recovered) return;
+      }
       card.statusLeft.textContent = "❌ 网络请求失败";
-      card.bodyEl.innerHTML = `<p style="color:var(--err)">连接异常：${escapeHtml(err.message)}。请点击右上角线路胶囊查看 Tailscale / VPS 状态后重试。</p>`;
+      card.bodyEl.innerHTML = `<p style="color:var(--err)">连接异常：${escapeHtml(err.message)}。请点击右上角线路胶囊查看 VPS / 梯子状态后重试。</p>`;
     } finally {
       state.streaming = false;
       document.getElementById("btnSend").disabled = false;
     }
+  }
+
+  async function pollVpsForCompletedReply(threadId, card) {
+    for (let i = 0; i < 45; i++) {
+      await new Promise((r) => setTimeout(r, 2500));
+      try {
+        const res = await fetch(`${state.activeBaseUrl}/api/threads`, { headers: apiHeaders() });
+        if (!res.ok) continue;
+        const data = await res.json();
+        const t = (data.threads || []).find((x) => x.id === threadId);
+        if (t && !t.generating && t.messages && t.messages.length > 0) {
+          const last = t.messages[t.messages.length - 1];
+          if (last.role === "assistant") {
+            renderMathMarkdown(card.bodyEl, last.text);
+            card.statusLeft.textContent = `✅ 已从 VPS 中继下发完整报告 (${last.duration_seconds || ""}s)`;
+            card.statusRight.textContent = "VPS Relay";
+            attachCitationsAndActions(card.citationsEl, last.text, last.citations || []);
+            if (isNative) window.AndroidBridge.vibrateShort();
+            refreshThreadsList();
+            return true;
+          }
+        }
+      } catch (_) {}
+    }
+    return false;
   }
 
   async function refreshThreadsList() {

@@ -864,47 +864,81 @@ async def app(scope, receive, send):
             })
 
             sess = await STORE.get_session(thread, model=model)
-            full_answer = ""
-            duration_s = 0.0
             t0 = time.time()
+            q_events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
 
-            async for ev in sess.ask_stream(full_prompt):
-                if ev["type"] == "init":
-                    thread["agy_conversation_id"] = ev.get("conversation_id")
-                    await emit_sse("status", {"stage": "agent_connected", "conversation_id": ev.get("conversation_id")})
-                elif ev["type"] == "tool":
-                    await emit_sse("status", {"stage": "tool", "tool_name": ev.get("tool_name")})
-                elif ev["type"] == "delta":
-                    full_answer += ev["text"]
-                    await emit_sse("delta", {"text": ev["text"]})
-                elif ev["type"] == "result":
-                    if ev.get("response"):
-                        full_answer = ev["response"]
-                    duration_s = ev.get("duration_seconds") or round(time.time() - t0, 2)
-                    thread["agy_conversation_id"] = ev.get("conversation_id") or thread.get("agy_conversation_id")
-                elif ev["type"] == "error":
-                    await emit_sse("error", {"error": ev["error"]})
+            async def run_generation_in_background() -> None:
+                full_ans = ""
+                dur_s = 0.0
+                try:
+                    async for ev in sess.ask_stream(full_prompt):
+                        if ev["type"] == "init":
+                            thread["agy_conversation_id"] = ev.get("conversation_id")
+                        elif ev["type"] == "delta":
+                            full_ans += ev["text"]
+                        elif ev["type"] == "result":
+                            if ev.get("response"):
+                                full_ans = ev["response"]
+                            dur_s = ev.get("duration_seconds") or round(time.time() - t0, 2)
+                            thread["agy_conversation_id"] = ev.get("conversation_id") or thread.get("agy_conversation_id")
+                        await q_events.put(ev)
+                except Exception as gen_exc:
+                    await q_events.put({"type": "error", "error": str(gen_exc)})
+                finally:
+                    if full_ans.strip():
+                        citations = extract_page_citations(full_ans, retrieved.get("eit_pages", []))
+                        assistant_msg = {
+                            "id": str(uuid.uuid4())[:8],
+                            "role": "assistant",
+                            "text": full_ans,
+                            "citations": citations,
+                            "duration_seconds": round(dur_s or (time.time() - t0), 2),
+                            "model": model,
+                            "ts": time.time(),
+                        }
+                        thread["messages"].append(assistant_msg)
+                        thread["generating"] = False
+                        thread["updated_at"] = time.time()
+                        STORE.save()
+                        await q_events.put({"type": "saved_done", "message": assistant_msg})
+                    else:
+                        thread["generating"] = False
+                        STORE.save()
+                    await q_events.put(None)
 
-            citations = extract_page_citations(full_answer, retrieved.get("eit_pages", []))
-            assistant_msg = {
-                "id": str(uuid.uuid4())[:8],
-                "role": "assistant",
-                "text": full_answer,
-                "citations": citations,
-                "duration_seconds": round(duration_s or (time.time() - t0), 2),
-                "model": model,
-                "ts": time.time(),
-            }
-            thread["messages"].append(assistant_msg)
-            thread["updated_at"] = time.time()
+            thread["generating"] = True
             STORE.save()
+            asyncio.create_task(run_generation_in_background())
 
-            await emit_sse("done", {
-                "thread_id": thread["id"],
-                "agy_conversation_id": thread.get("agy_conversation_id"),
-                "message": assistant_msg,
-            })
-            await send({"type": "http.response.body", "body": b"", "more_body": False})
+            try:
+                while True:
+                    try:
+                        ev = await asyncio.wait_for(q_events.get(), timeout=3.0)
+                    except asyncio.TimeoutError:
+                        # Emit keepalive heartbeat every 3s so phone ladder / VPS proxy never times out
+                        await emit_sse("ping", {"ts": int(time.time())})
+                        continue
+
+                    if ev is None:
+                        break
+                    if ev["type"] == "init":
+                        await emit_sse("status", {"stage": "agent_connected", "conversation_id": ev.get("conversation_id")})
+                    elif ev["type"] == "tool":
+                        await emit_sse("status", {"stage": "tool", "tool_name": ev.get("tool_name")})
+                    elif ev["type"] == "delta":
+                        await emit_sse("delta", {"text": ev["text"]})
+                    elif ev["type"] == "error":
+                        await emit_sse("error", {"error": ev["error"]})
+                    elif ev["type"] == "saved_done":
+                        await emit_sse("done", {
+                            "thread_id": thread["id"],
+                            "agy_conversation_id": thread.get("agy_conversation_id"),
+                            "message": ev["message"],
+                        })
+                await send({"type": "http.response.body", "body": b"", "more_body": False})
+            except Exception:
+                # Client disconnected mid-stream; background task continues and saves final report for VPS poll recovery!
+                pass
             return
 
         # 6. Original Textbook / Slide Page PNG Renderer
